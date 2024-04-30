@@ -1,0 +1,14 @@
+from django.urls import path
+from .views import download_video
+from django.views.static import serve
+from django.conf import settings
+
+urlpatterns = [
+    path("", download_video, name="download_video"),
+    # Добавляем путь для robots.txt
+    path(
+        "robots.txt",
+        serve,
+        {"path": "robots.txt", "document_root": settings.STATIC_ROOT},
+    ),
+]

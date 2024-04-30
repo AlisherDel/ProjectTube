@@ -1,0 +1,49 @@
+.navbar-brand {
+    display: flex;
+    justify-content: center;
+    width: 100%;
+}
+
+.navbar-logo {
+    display: inline-block;
+}
+
+#cards-page .card-text {
+    margin: 0;
+    text-align: justify;
+    hyphens: auto;
+}
+
+#cards-page .card-img-top {
+    width: 200px;
+    height: 200px;
+    display: block;
+    margin: auto;
+}
+
+#cards-page .cards-container {
+    margin-top: 20px; /* Добавляем верхний отступ к контейнеру с карточками */
+}
+
+#gui-page .circle-number {
+    display: inline-block;
+    width: 50px;
+    height: 50px;
+    line-height: 50px;
+    border-radius: 50%;
+    color: #fff;
+    background-color: #007bff;
+    margin-bottom: 10px;
+    font-size: 20px;
+    font-weight: bold;
+}
+
+.card {
+    border-radius: 15px; /* Задаём радиус скругления углов */
+}
+
+/* Добавляем стили для цветовых номеров */
+.circle-number:nth-of-type(1) { background-color: #6cace4; }
+.circle-number:nth-of-type(2) { background-color: #e47070; }
+.circle-number:nth-of-type(3) { background-color: #77c593; }
+
