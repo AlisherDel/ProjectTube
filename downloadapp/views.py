@@ -83,6 +83,7 @@ def download_video(request):
             "audio_streams": audio_stream_info,
         }
         return render(request, "download_form.html", context)
+    #Обработка ошибок
     except AgeRestrictedError:
         context = {
             "error": "Произошла ошибка, которая препятствует доступу к видео. Пожалуйста, попробуйте позже или с другим видео."
