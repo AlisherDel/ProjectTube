@@ -2,6 +2,7 @@ from django.shortcuts import render, redirect
 from pytube import YouTube
 from django.http import HttpResponse, FileResponse
 from urllib.parse import urlparse, parse_qs
+from pytube.exceptions import AgeRestrictedError
 import os
 
 
@@ -43,14 +44,7 @@ def download_video(request):
 
     try:
         yt = YouTube(url)
-    except Exception as e:
-        context = {
-            "error": "Произошла ошибка при обработке вашего запроса. Пожалуйста, проверьте ссылку и попробуйте снова."
-        }
-        return render(request, "download_form.html", context)
-
-    if itag:
-        try:
+        if itag:
             video = yt.streams.get_by_itag(itag)
             filename = video.download()
             if os.path.exists(filename):
@@ -60,37 +54,40 @@ def download_video(request):
                     filename=video.default_filename,
                 )
                 return response
-        except Exception as e:
-            return HttpResponse(f"Error downloading file: {e}", status=500)
-
-    stream_info = [
-        {
-            "itag": stream.itag,
-            "resolution": stream.resolution,
-            "mime_type": stream.mime_type,
-            "file_type": stream.mime_type.split("/")[-1],
-            "filesize": stream.filesize,
+        stream_info = [
+            {
+                "itag": stream.itag,
+                "resolution": stream.resolution,
+                "mime_type": stream.mime_type,
+                "file_type": stream.mime_type.split("/")[-1],
+                "filesize": stream.filesize,
+            }
+            for stream in yt.streams.filter(progressive=True)
+        ]
+        audio_streams = yt.streams.filter(only_audio=True)
+        audio_stream_info = [
+            {
+                "itag": stream.itag,
+                "abr": stream.abr,
+                "mime_type": stream.mime_type,
+                "file_type": stream.mime_type.split("/")[-1],
+                "filesize": stream.filesize,
+            }
+            for stream in audio_streams
+        ]
+        context = {
+            "url": url,
+            "title": yt.title,
+            "thumbnail_url": yt.thumbnail_url,
+            "streams": stream_info,
+            "audio_streams": audio_stream_info,
         }
-        for stream in yt.streams.filter(progressive=True)
-    ]
-
-    audio_streams = yt.streams.filter(only_audio=True)
-    audio_stream_info = [
-        {
-            "itag": stream.itag,
-            "abr": stream.abr,
-            "mime_type": stream.mime_type,
-            "file_type": stream.mime_type.split("/")[-1],
-            "filesize": stream.filesize,
+        return render(request, "download_form.html", context)
+    except AgeRestrictedError:
+        context = {
+            "error": "Произошла ошибка, которая препятствует доступу к видео. Пожалуйста, попробуйте позже или с другим видео."
         }
-        for stream in audio_streams
-    ]
-
-    context = {
-        "url": url,
-        "title": yt.title,
-        "thumbnail_url": yt.thumbnail_url,
-        "streams": stream_info,
-        "audio_streams": audio_stream_info,
-    }
-    return render(request, "download_form.html", context)
+        return render(request, "download_form.html", context)
+    except Exception as e:
+        context = {"error": f"Произошла ошибка: {e}"}
+        return render(request, "download_form.html", context)
