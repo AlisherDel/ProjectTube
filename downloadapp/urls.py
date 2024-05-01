@@ -3,7 +3,15 @@ from .views import download_video
 from django.views.static import serve
 from django.conf import settings
 
+from django.contrib.sitemaps.views import sitemap
+from .sitemaps import StaticViewSitemap
+
+sitemaps = {
+    "static": StaticViewSitemap,
+}
+
 urlpatterns = [
+    path("sitemap.xml", sitemap, {"sitemaps": sitemaps}, name="sitemap"),
     path("", download_video, name="download_video"),
     # Добавляем путь для robots.txt
     path(
