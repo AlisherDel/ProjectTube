@@ -3,14 +3,28 @@ from pytube import YouTube
 from django.http import HttpResponse, FileResponse
 from urllib.parse import urlparse, parse_qs
 from pytube.exceptions import AgeRestrictedError
+from .models import ConvertedVideo
+from django.utils import timezone
 import os
 
+def get_client_ip(request):
+    """Получение IP-адреса клиента из запроса"""
+    x_forwarded_for = request.META.get('HTTP_X_FORWARDED_FOR')
+    if x_forwarded_for:
+        ip = x_forwarded_for.split(',')[0]
+    else:
+        ip = request.META.get('REMOTE_ADDR')
+    return ip
 
 def download_video(request):
     itag = request.GET.get("itag")
     video_id = request.GET.get("v")
+    base_url = "https://save-tube.top/"
 
     if video_id:
+        full_url = f"{base_url}?v={video_id}"  # Формируем полную ссылку
+        # Сохраняем или обновляем информацию о ссылке
+        ConvertedVideo.objects.update_or_create(full_url=full_url, defaults={'accessed_at': timezone.now(), 'user_ip': get_client_ip(request)})
         url = f"https://www.youtube.com/watch?v={video_id}"
     else:
         url = request.GET.get("url")
