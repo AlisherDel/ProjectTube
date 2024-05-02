@@ -4,10 +4,11 @@ from django.views.static import serve
 from django.conf import settings
 
 from django.contrib.sitemaps.views import sitemap
-from .sitemaps import StaticViewSitemap
+from .sitemaps import StaticViewSitemap, VideoSitemap
 
 sitemaps = {
     "static": StaticViewSitemap,
+    "videos": VideoSitemap,
 }
 
 urlpatterns = [

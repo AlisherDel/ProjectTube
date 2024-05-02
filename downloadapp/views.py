@@ -19,10 +19,9 @@ def get_client_ip(request):
 def download_video(request):
     itag = request.GET.get("itag")
     video_id = request.GET.get("v")
-    base_url = "https://save-tube.top/"
 
     if video_id:
-        full_url = f"{base_url}?v={video_id}"  # Формируем полную ссылку
+        full_url = f"/?v={video_id}"  # Формируем ссылку
         # Сохраняем или обновляем информацию о ссылке
         ConvertedVideo.objects.update_or_create(full_url=full_url, defaults={'accessed_at': timezone.now(), 'user_ip': get_client_ip(request)})
         url = f"https://www.youtube.com/watch?v={video_id}"
