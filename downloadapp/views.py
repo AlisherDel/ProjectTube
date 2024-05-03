@@ -7,14 +7,16 @@ from .models import ConvertedVideo
 from django.utils import timezone
 import os
 
+
 def get_client_ip(request):
     """Получение IP-адреса клиента из запроса"""
-    x_forwarded_for = request.META.get('HTTP_X_FORWARDED_FOR')
+    x_forwarded_for = request.META.get("HTTP_X_FORWARDED_FOR")
     if x_forwarded_for:
-        ip = x_forwarded_for.split(',')[0]
+        ip = x_forwarded_for.split(",")[0]
     else:
-        ip = request.META.get('REMOTE_ADDR')
+        ip = request.META.get("REMOTE_ADDR")
     return ip
+
 
 def download_video(request):
     itag = request.GET.get("itag")
@@ -23,7 +25,10 @@ def download_video(request):
     if video_id:
         full_url = f"/?v={video_id}"  # Формируем ссылку
         # Сохраняем или обновляем информацию о ссылке
-        ConvertedVideo.objects.update_or_create(full_url=full_url, defaults={'accessed_at': timezone.now(), 'user_ip': get_client_ip(request)})
+        ConvertedVideo.objects.update_or_create(
+            full_url=full_url,
+            defaults={"accessed_at": timezone.now(), "user_ip": get_client_ip(request)},
+        )
         url = f"https://www.youtube.com/watch?v={video_id}"
     else:
         url = request.GET.get("url")
@@ -96,7 +101,7 @@ def download_video(request):
             "audio_streams": audio_stream_info,
         }
         return render(request, "download_form.html", context)
-    #Обработка ошибок
+    # Обработка ошибок
     except AgeRestrictedError:
         context = {
             "error": "Произошла ошибка, которая препятствует доступу к видео. Пожалуйста, попробуйте позже или с другим видео."
