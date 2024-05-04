@@ -5,6 +5,7 @@ from urllib.parse import urlparse, parse_qs
 from pytube.exceptions import AgeRestrictedError
 from .models import ConvertedVideo
 from django.utils import timezone
+from django.conf import settings
 import os
 
 
@@ -64,7 +65,10 @@ def download_video(request):
         yt = YouTube(url)
         if itag:
             video = yt.streams.get_by_itag(itag)
-            filename = video.download()
+            if 'video' in video.mime_type:
+                filename = video.download(output_path=settings.MEDIA_ROOT + '/uploads/')
+            elif 'audio' in video.mime_type:
+                filename = video.download(output_path=settings.MEDIA_ROOT + '/audio/')
             if os.path.exists(filename):
                 response = FileResponse(
                     open(filename, "rb"),
