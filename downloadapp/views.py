@@ -48,6 +48,10 @@ def download_video(request):
             video_id = path.split("/")[1]
         elif "shorts" in path:
             video_id = path.split("/")[-1]
+        elif domain == "www.youtubekids.com" and parsed_url.query.startswith("hl=ru"):
+            video_id = parse_qs(parsed_url.query).get("video_id", [None])[0]
+        elif domain == "music.youtube.com":
+            video_id = parse_qs(parsed_url.query).get("v", [None])[0]
 
         if not video_id:
             context = {
