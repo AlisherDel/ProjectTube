@@ -9,7 +9,7 @@ from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
-SECRET_KEY = os.getenv("SECRET_KEY")
+SECRET_KEY = ":LYpsm.G_Vgix2>!?'DsU_0efL5FeriI6=w[0gNX:Qy_S;V%w-"
 
 DEBUG = True
 

@@ -1,5 +1,9 @@
 .venv
 *pyc
 .env
+*.idea
+*.mp3
+*.webm
+*.mp4
 db.sqlite3
 staticfiles/
