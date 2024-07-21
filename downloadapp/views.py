@@ -6,7 +6,7 @@ from django.utils import timezone
 from django.conf import settings
 import yt_dlp
 import os
-from moviepy.editor import AudioFileClip
+import subprocess
 
 def get_client_ip(request):
     """Получение IP-адреса клиента из запроса"""
@@ -65,7 +65,7 @@ def download_video(request):
 
     try:
         ydl_opts = {
-            "format": f"{itag}" if itag else "bestvideo",
+            "format": f"{itag}" if itag else "best",
             "outtmpl": settings.MEDIA_ROOT + "/%(extractor)s/%(id)s/%(title)s.%(ext)s",
             "noplaylist": True,
             "quiet": True,
@@ -136,33 +136,84 @@ def download_video(request):
                         ydl.download([url])
                         filename = ydl.prepare_filename(info_dict)
 
-                        if os.path.exists(filename):
-                            # Если это аудио и формат m4a, конвертируем в mp3
+                        if selected_format.get("vcodec") != "none":
+                            # Это видео, загружаем аудиодорожку
+                            audio_format = audio_formats[0] if audio_formats else None
+                            if audio_format:
+                                audio_itag = audio_format["format_id"]
+                                audio_url = f"{url}&itag={audio_itag}"
+                                audio_filename = os.path.splitext(filename)[0] + ".m4a"
+                                ydl_opts["format"] = f"{audio_itag}"
+                                ydl_opts["outtmpl"] = audio_filename
+                                with yt_dlp.YoutubeDL(ydl_opts) as ydl_audio:
+                                    ydl_audio.download([audio_url])
+
+                                # Объединение видео и аудио с использованием FFmpeg
+                                if os.path.exists(filename) and os.path.exists(audio_filename):
+                                    final_filename = os.path.splitext(filename)[0] + "_final.mp4"
+                                    command = [
+                                        'ffmpeg',
+                                        '-i', filename,
+                                        '-i', audio_filename,
+                                        '-c:v', 'copy',
+                                        '-c:a', 'aac',
+                                        '-strict', 'experimental',
+                                        final_filename
+                                    ]
+                                    subprocess.run(command)
+
+                                    os.remove(filename)
+                                    os.remove(audio_filename)
+
+                                    if os.path.exists(final_filename):
+                                        response = FileResponse(
+                                            open(final_filename, "rb"),
+                                            as_attachment=True,
+                                            filename=os.path.basename(final_filename),
+                                        )
+                                        return response
+                        else:
+                            # Это аудио, конвертируем в mp3
                             if selected_format.get("ext") == "m4a":
                                 mp3_filename = os.path.splitext(filename)[0] + ".mp3"
-                                audio = AudioFileClip(filename)
-                                audio.write_audiofile(mp3_filename, codec="mp3")
-                                audio.close()
+                                command = [
+                                    'ffmpeg',
+                                    '-i', filename,
+                                    mp3_filename
+                                ]
+                                subprocess.run(command)
                                 os.remove(filename)  # Удаляем оригинальный m4a файл
                                 filename = mp3_filename
+                            if os.path.exists(filename):
+                                response = FileResponse(
+                                    open(filename, "rb"),
+                                    as_attachment=True,
+                                    filename=os.path.basename(filename),
+                                )
+                                return response
 
-                            response = FileResponse(
-                                open(filename, "rb"),
-                                as_attachment=True,
-                                filename=os.path.basename(filename),
-                            )
-                            return response
-
-            # Удаление дубликатов аудиоформатов и оставляем только лучший mp3 и webm
-            unique_audio_formats = {}
+            # Удаление дубликатов аудиоформатов
+            unique_audio_formats = []
+            seen_audio_formats = set()
             for af in audio_formats:
-                ext = af.get("ext")
-                if ext not in unique_audio_formats:
-                    unique_audio_formats[ext] = af
-                elif af.get("filesize", 0) > unique_audio_formats[ext].get("filesize", 0):
-                    unique_audio_formats[ext] = af
+                key = (af.get("abr"), af.get("ext"))
+                if key not in seen_audio_formats:
+                    seen_audio_formats.add(key)
+                    unique_audio_formats.append(af)
 
-            best_audio_formats = [unique_audio_formats[ext] for ext in unique_audio_formats if ext in ["m4a", "webm"]]
+            # Сортировка аудиоформатов по типу файла и битрейту
+            unique_audio_formats.sort(key=lambda x: (x.get("ext"), x.get("abr")))
+
+            # Фильтрация для оставления только одного формата mp3 и одного формата webm с наивысшим качеством
+            highest_quality_audio = []
+            for ext in ["m4a", "webm"]:
+                highest_quality = max(
+                    (f for f in unique_audio_formats if f["ext"] == ext),
+                    key=lambda x: x["filesize"],
+                    default=None,
+                )
+                if highest_quality:
+                    highest_quality_audio.append(highest_quality)
 
             stream_info = [
                 {
@@ -186,7 +237,7 @@ def download_video(request):
                         "filesize", "N/A"
                     ),  # Используем 'N/A', если 'filesize' отсутствует
                 }
-                for f in best_audio_formats
+                for f in highest_quality_audio
             ]
 
             context = {
