@@ -19,6 +19,8 @@ def get_client_ip(request):
 
 def download_video(request):
     itag = request.GET.get("itag")
+    if itag is not None:
+        itag = str(itag)
     video_id = request.GET.get("v")
 
     if video_id:
@@ -43,7 +45,7 @@ def download_video(request):
         if domain in ["www.youtube.com", "youtube.com"] and "watch" in path:
             video_id = parse_qs(parsed_url.query).get("v", [None])[0]
         elif domain == "youtu.be":
-            video_id = path.split("/")[1]
+            video_id = path.strip("/")
         elif "shorts" in path:
             video_id = path.split("/")[-1]
         elif domain == "www.youtubekids.com":
@@ -64,9 +66,9 @@ def download_video(request):
         return redirect(redirect_url)
 
     try:
+        # Общие опции для yt_dlp
         ydl_opts = {
-            "format": f"{itag}" if itag else "best",
-            "outtmpl": settings.MEDIA_ROOT + "/%(extractor)s/%(id)s/%(title)s.%(ext)s",
+            "outtmpl": settings.MEDIA_ROOT + "/%(id)s_%(format_id)s.%(ext)s",
             "noplaylist": True,
             "quiet": True,
             "geo_bypass": True,
@@ -82,172 +84,197 @@ def download_video(request):
                 context = {"error": "Не удалось получить форматы для этого видео."}
                 return render(request, "download_form.html", context)
 
-            # Фильтрация форматов по типу файла и размеру файла
+            # Фильтрация видеоформатов
             video_formats = [
-                f
-                for f in formats
+                f for f in formats
                 if f.get("vcodec") != "none"
-                and f.get("ext") == "mp4"
+                and f.get("ext") in ["mp4", "webm"]
                 and f.get("filesize") is not None
                 and f.get("filesize") > 0
             ]
+
+            # Фильтрация аудиоформатов
             audio_formats = [
-                f
-                for f in formats
+                f for f in formats
                 if f.get("acodec") != "none"
                 and f.get("vcodec") == "none"
-                and f.get("ext") in ["m4a", "webm"]
+                and f.get("filesize") is not None
+                and f.get("filesize") > 0
             ]
-
-            # Логирование для отладки
-            print(f"Video formats: {video_formats}")
-            print(f"Audio formats: {audio_formats}")
 
             # Удаление дублирующихся разрешений
             unique_video_formats = []
             seen_resolutions = set()
             for vf in video_formats:
-                resolution = vf.get("resolution")
+                resolution = vf.get("height")
                 if resolution not in seen_resolutions:
                     seen_resolutions.add(resolution)
                     unique_video_formats.append(vf)
+
+            # Сортировка видеоформатов по разрешению
+            unique_video_formats.sort(key=lambda x: x.get("height", 0), reverse=True)
 
             if not unique_video_formats:
                 context = {"error": "Нет доступных видеоформатов для этого видео."}
                 return render(request, "download_form.html", context)
 
             if itag:
+                # Преобразуем itag в строку для корректного сравнения
+                itag = str(itag)
+
                 selected_format = next(
-                    (f for f in formats if f["format_id"] == itag), None
+                    (f for f in formats if str(f["format_id"]) == itag), None
                 )
-                if selected_format:
-                    # Определяем путь для сохранения в зависимости от типа контента
-                    if selected_format.get("vcodec") != "none":
-                        ydl_opts["outtmpl"] = (
-                            settings.MEDIA_ROOT + "/uploads/%(title)s.%(ext)s"
-                        )
+
+                if not selected_format:
+                    context = {"error": "Выбранный формат недоступен для этого видео."}
+                    return render(request, "download_form.html", context)
+
+                if selected_format.get("vcodec") != "none":
+                    # Видео формат (может содержать аудио или нет)
+                    # Выбираем лучший аудиоформат
+                    best_audio_format = max(audio_formats, key=lambda x: x.get('abr', 0))
+                    best_audio_itag = best_audio_format['format_id']
+
+                    # Скачиваем видео
+                    video_ydl_opts = ydl_opts.copy()
+                    video_ydl_opts['format'] = itag
+                    with yt_dlp.YoutubeDL(video_ydl_opts) as ydl_video:
+                        result = ydl_video.extract_info(url, download=True)
+                        video_filename = ydl_video.prepare_filename(result)
+                        print(f"Downloaded video filename: {video_filename}")
+
+                    # Проверяем, есть ли аудио в выбранном видеоформате
+                    if selected_format.get("acodec") == "none":
+                        # Скачиваем аудио отдельно
+                        audio_ydl_opts = ydl_opts.copy()
+                        audio_ydl_opts['format'] = best_audio_itag
+                        with yt_dlp.YoutubeDL(audio_ydl_opts) as ydl_audio:
+                            result = ydl_audio.extract_info(url, download=True)
+                            audio_filename = ydl_audio.prepare_filename(result)
+                            print(f"Downloaded audio filename: {audio_filename}")
+
+                        # Объединяем видео и аудио
+                        final_filename = settings.MEDIA_ROOT + f"/{title}_{itag}.mp4"
+                        command = [
+                            'ffmpeg',
+                            '-y',
+                            '-i', video_filename,
+                            '-i', audio_filename,
+                            '-c:v', 'copy',
+                            '-c:a', 'aac',
+                            '-strict', 'experimental',
+                            final_filename
+                        ]
+                        subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+                        # Удаляем исходные файлы
+                        os.remove(video_filename)
+                        os.remove(audio_filename)
                     else:
-                        ydl_opts["outtmpl"] = (
-                            settings.MEDIA_ROOT + "/audio/%(title)s.%(ext)s"
+                        # Видео уже содержит аудио
+                        final_filename = video_filename
+
+                    # Отправляем файл пользователю
+                    if os.path.exists(final_filename):
+                        response = FileResponse(
+                            open(final_filename, "rb"),
+                            as_attachment=True,
+                            filename=os.path.basename(final_filename),
                         )
+                        return response
+                    else:
+                        context = {"error": "Не удалось обработать видео."}
+                        return render(request, "download_form.html", context)
 
-                    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                        # Скачиваем видео или аудио
-                        ydl.download([url])
-                        filename = ydl.prepare_filename(info_dict)
+                elif selected_format.get("acodec") != "none" and selected_format.get("vcodec") == "none":
+                    # Аудио формат
+                    audio_ydl_opts = ydl_opts.copy()
+                    audio_ydl_opts['format'] = itag
+                    with yt_dlp.YoutubeDL(audio_ydl_opts) as ydl_audio:
+                        result = ydl_audio.extract_info(url, download=True)
+                        audio_filename = ydl_audio.prepare_filename(result)
+                        print(f"Downloaded audio filename: {audio_filename}")
 
-                        if selected_format.get("vcodec") != "none":
-                            # Это видео, загружаем аудиодорожку
-                            audio_format = audio_formats[0] if audio_formats else None
-                            if audio_format:
-                                audio_itag = audio_format["format_id"]
-                                audio_url = f"{url}&itag={audio_itag}"
-                                audio_filename = os.path.splitext(filename)[0] + ".m4a"
-                                ydl_opts["format"] = f"{audio_itag}"
-                                ydl_opts["outtmpl"] = audio_filename
-                                with yt_dlp.YoutubeDL(ydl_opts) as ydl_audio:
-                                    ydl_audio.download([audio_url])
+                    # Проверяем, нужно ли конвертировать в mp3
+                    if selected_format['ext'] == 'm4a':
+                        mp3_filename = os.path.splitext(audio_filename)[0] + ".mp3"
+                        command = [
+                            'ffmpeg',
+                            '-y',
+                            '-i', audio_filename,
+                            mp3_filename
+                        ]
+                        subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                        os.remove(audio_filename)
+                        audio_filename = mp3_filename
 
-                                # Объединение видео и аудио с использованием FFmpeg
-                                if os.path.exists(filename) and os.path.exists(audio_filename):
-                                    final_filename = os.path.splitext(filename)[0] + "_final.mp4"
-                                    command = [
-                                        'ffmpeg',
-                                        '-i', filename,
-                                        '-i', audio_filename,
-                                        '-c:v', 'copy',
-                                        '-c:a', 'aac',
-                                        '-strict', 'experimental',
-                                        final_filename
-                                    ]
-                                    subprocess.run(command)
+                    # Отправляем аудио пользователю
+                    if os.path.exists(audio_filename):
+                        response = FileResponse(
+                            open(audio_filename, "rb"),
+                            as_attachment=True,
+                            filename=os.path.basename(audio_filename),
+                        )
+                        return response
+                    else:
+                        context = {"error": "Не удалось скачать аудио."}
+                        return render(request, "download_form.html", context)
+                else:
+                    context = {"error": "Выбранный формат недоступен."}
+                    return render(request, "download_form.html", context)
+            else:
+                # Если itag не указан, отображаем список доступных форматов
+                # Удаление дубликатов аудиоформатов
+                unique_audio_formats = []
+                seen_audio_formats = set()
+                for af in audio_formats:
+                    key = (af.get("abr"), af.get("ext"))
+                    if key not in seen_audio_formats:
+                        seen_audio_formats.add(key)
+                        unique_audio_formats.append(af)
 
-                                    os.remove(filename)
-                                    os.remove(audio_filename)
+                # Сортировка аудиоформатов по битрейту
+                unique_audio_formats.sort(key=lambda x: x.get("abr", 0), reverse=True)
 
-                                    if os.path.exists(final_filename):
-                                        response = FileResponse(
-                                            open(final_filename, "rb"),
-                                            as_attachment=True,
-                                            filename=os.path.basename(final_filename),
-                                        )
-                                        return response
-                        else:
-                            # Это аудио, конвертируем в mp3
-                            if selected_format.get("ext") == "m4a":
-                                mp3_filename = os.path.splitext(filename)[0] + ".mp3"
-                                command = [
-                                    'ffmpeg',
-                                    '-i', filename,
-                                    mp3_filename
-                                ]
-                                subprocess.run(command)
-                                os.remove(filename)  # Удаляем оригинальный m4a файл
-                                filename = mp3_filename
-                            if os.path.exists(filename):
-                                response = FileResponse(
-                                    open(filename, "rb"),
-                                    as_attachment=True,
-                                    filename=os.path.basename(filename),
-                                )
-                                return response
+                # Оставляем только 2 лучших формата webm
+                webm_audio_formats = [f for f in unique_audio_formats if f["ext"] == "webm"]
+                top_2_webm_formats = webm_audio_formats[:2]
 
-            # Удаление дубликатов аудиоформатов
-            unique_audio_formats = []
-            seen_audio_formats = set()
-            for af in audio_formats:
-                key = (af.get("abr"), af.get("ext"))
-                if key not in seen_audio_formats:
-                    seen_audio_formats.add(key)
-                    unique_audio_formats.append(af)
+                # Объединяем обратно с остальными аудиоформатами (например, m4a)
+                other_audio_formats = [f for f in unique_audio_formats if f["ext"] != "webm"]
+                unique_audio_formats = top_2_webm_formats + other_audio_formats
 
-            # Сортировка аудиоформатов по типу файла и битрейту
-            unique_audio_formats.sort(key=lambda x: (x.get("ext"), x.get("abr")))
+                # Подготовка информации о потоках для отображения
+                stream_info = [
+                    {
+                        "itag": f["format_id"],
+                        "resolution": f.get("resolution") or f"{f.get('width')}x{f.get('height')}",
+                        "mime_type": f["ext"],
+                        "file_type": f["ext"],
+                        "filesize": f.get("filesize", "N/A"),
+                    }
+                    for f in unique_video_formats
+                ]
+                audio_stream_info = [
+                    {
+                        "itag": f["format_id"],
+                        "abr": f.get("abr"),
+                        "mime_type": "mp3" if f["ext"] == "m4a" else f["ext"],
+                        "file_type": "mp3" if f["ext"] == "m4a" else f["ext"],
+                        "filesize": f.get("filesize", "N/A"),
+                    }
+                    for f in unique_audio_formats
+                ]
 
-            # Фильтрация для оставления только одного формата mp3 и одного формата webm с наивысшим качеством
-            highest_quality_audio = []
-            for ext in ["m4a", "webm"]:
-                highest_quality = max(
-                    (f for f in unique_audio_formats if f["ext"] == ext),
-                    key=lambda x: x["filesize"],
-                    default=None,
-                )
-                if highest_quality:
-                    highest_quality_audio.append(highest_quality)
-
-            stream_info = [
-                {
-                    "itag": f["format_id"],
-                    "resolution": f.get("resolution"),
-                    "mime_type": f["ext"],
-                    "file_type": f["ext"],
-                    "filesize": f.get(
-                        "filesize", "N/A"
-                    ),  # Используем 'N/A', если 'filesize' отсутствует
+                context = {
+                    "url": url,
+                    "title": title,
+                    "thumbnail_url": thumbnail_url,
+                    "streams": stream_info,
+                    "audio_streams": audio_stream_info,
                 }
-                for f in unique_video_formats
-            ]
-            audio_stream_info = [
-                {
-                    "itag": f["format_id"],
-                    "abr": f.get("abr"),
-                    "mime_type": "mp3" if f["ext"] == "m4a" else f["ext"],
-                    "file_type": "mp3" if f["ext"] == "m4a" else f["ext"],
-                    "filesize": f.get(
-                        "filesize", "N/A"
-                    ),  # Используем 'N/A', если 'filesize' отсутствует
-                }
-                for f in highest_quality_audio
-            ]
-
-            context = {
-                "url": url,
-                "title": title,
-                "thumbnail_url": thumbnail_url,
-                "streams": stream_info,
-                "audio_streams": audio_stream_info,
-            }
-            return render(request, "download_form.html", context)
+                return render(request, "download_form.html", context)
 
     except yt_dlp.utils.DownloadError as e:
         context = {
