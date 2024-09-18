@@ -7,6 +7,7 @@ from django.conf import settings
 import yt_dlp
 import os
 import subprocess
+import threading
 
 def get_client_ip(request):
     """Получение IP-адреса клиента из запроса"""
@@ -136,23 +137,40 @@ def download_video(request):
                     best_audio_format = max(audio_formats, key=lambda x: x.get('abr', 0))
                     best_audio_itag = best_audio_format['format_id']
 
-                    # Скачиваем видео
+                    # Скачиваем видео и аудио одновременно
                     video_ydl_opts = ydl_opts.copy()
                     video_ydl_opts['format'] = itag
-                    with yt_dlp.YoutubeDL(video_ydl_opts) as ydl_video:
-                        result = ydl_video.extract_info(url, download=True)
-                        video_filename = ydl_video.prepare_filename(result)
-                        print(f"Downloaded video filename: {video_filename}")
+                    audio_ydl_opts = ydl_opts.copy()
+                    audio_ydl_opts['format'] = best_audio_itag
 
-                    # Проверяем, есть ли аудио в выбранном видеоформате
-                    if selected_format.get("acodec") == "none":
-                        # Скачиваем аудио отдельно
-                        audio_ydl_opts = ydl_opts.copy()
-                        audio_ydl_opts['format'] = best_audio_itag
+                    # Переменные для хранения имён файлов
+                    video_filename = None
+                    audio_filename = None
+
+                    # Функции для скачивания видео и аудио
+                    def download_video_part():
+                        nonlocal video_filename
+                        with yt_dlp.YoutubeDL(video_ydl_opts) as ydl_video:
+                            result = ydl_video.extract_info(url, download=True)
+                            video_filename = ydl_video.prepare_filename(result)
+                            print(f"Downloaded video filename: {video_filename}")
+
+                    def download_audio_part():
+                        nonlocal audio_filename
                         with yt_dlp.YoutubeDL(audio_ydl_opts) as ydl_audio:
                             result = ydl_audio.extract_info(url, download=True)
                             audio_filename = ydl_audio.prepare_filename(result)
                             print(f"Downloaded audio filename: {audio_filename}")
+
+                    # Проверяем, есть ли аудио в выбранном видеоформате
+                    if selected_format.get("acodec") == "none":
+                        # Скачиваем видео и аудио в параллельных потоках
+                        video_thread = threading.Thread(target=download_video_part)
+                        audio_thread = threading.Thread(target=download_audio_part)
+                        video_thread.start()
+                        audio_thread.start()
+                        video_thread.join()
+                        audio_thread.join()
 
                         # Объединяем видео и аудио
                         final_filename = settings.MEDIA_ROOT + f"/{title}_{itag}.mp4"
@@ -173,6 +191,8 @@ def download_video(request):
                         os.remove(audio_filename)
                     else:
                         # Видео уже содержит аудио
+                        # Скачиваем только видео
+                        download_video_part()
                         final_filename = video_filename
 
                     # Отправляем файл пользователю
