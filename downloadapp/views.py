@@ -67,15 +67,15 @@ def download_video(request):
         return redirect(redirect_url)
 
     try:
-        # Общие опции для yt_dlp
-        ydl_opts = {
+        # Общие опции для yt_dlp (используются только для извлечения информации)
+        ydl_opts_info = {
             "outtmpl": settings.MEDIA_ROOT + "/%(id)s_%(format_id)s.%(ext)s",
             "noplaylist": True,
             "quiet": True,
             "geo_bypass": True,
         }
 
-        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+        with yt_dlp.YoutubeDL(ydl_opts_info) as ydl:
             info_dict = ydl.extract_info(url, download=False)
             title = info_dict.get('title', None)
             thumbnail_url = info_dict.get('thumbnail', None)
@@ -138,10 +138,20 @@ def download_video(request):
                     best_audio_itag = best_audio_format['format_id']
 
                     # Скачиваем видео и аудио одновременно
-                    video_ydl_opts = ydl_opts.copy()
-                    video_ydl_opts['format'] = itag
-                    audio_ydl_opts = ydl_opts.copy()
-                    audio_ydl_opts['format'] = best_audio_itag
+                    video_ydl_opts = {
+                        "outtmpl": settings.MEDIA_ROOT + "/uploads/%(id)s_%(format_id)s.%(ext)s",
+                        "noplaylist": True,
+                        "quiet": True,
+                        "geo_bypass": True,
+                        'format': itag,
+                    }
+                    audio_ydl_opts = {
+                        "outtmpl": settings.MEDIA_ROOT + "/audio/%(id)s_%(format_id)s.%(ext)s",
+                        "noplaylist": True,
+                        "quiet": True,
+                        "geo_bypass": True,
+                        'format': best_audio_itag,
+                    }
 
                     # Переменные для хранения имён файлов
                     video_filename = None
@@ -173,7 +183,7 @@ def download_video(request):
                         audio_thread.join()
 
                         # Объединяем видео и аудио
-                        final_filename = settings.MEDIA_ROOT + f"/{title}_{itag}.mp4"
+                        final_filename = os.path.join(settings.MEDIA_ROOT, "uploads", f"{title}_{itag}.mp4")
                         command = [
                             'ffmpeg',
                             '-y',
@@ -209,8 +219,13 @@ def download_video(request):
 
                 elif selected_format.get("acodec") != "none" and selected_format.get("vcodec") == "none":
                     # Аудио формат
-                    audio_ydl_opts = ydl_opts.copy()
-                    audio_ydl_opts['format'] = itag
+                    audio_ydl_opts = {
+                        "outtmpl": settings.MEDIA_ROOT + "/audio/%(id)s_%(format_id)s.%(ext)s",
+                        "noplaylist": True,
+                        "quiet": True,
+                        "geo_bypass": True,
+                        'format': itag,
+                    }
                     with yt_dlp.YoutubeDL(audio_ydl_opts) as ydl_audio:
                         result = ydl_audio.extract_info(url, download=True)
                         audio_filename = ydl_audio.prepare_filename(result)
@@ -218,7 +233,7 @@ def download_video(request):
 
                     # Проверяем, нужно ли конвертировать в mp3
                     if selected_format['ext'] == 'm4a':
-                        mp3_filename = os.path.splitext(audio_filename)[0] + ".mp3"
+                        mp3_filename = os.path.join(settings.MEDIA_ROOT, "audio", f"{title}_{itag}.mp3")
                         command = [
                             'ffmpeg',
                             '-y',
