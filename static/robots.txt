@@ -1,4 +1,10 @@
 User-agent: *
-Allow: /public/
-Disallow: /*&itag=
+Disallow: /admin/
+Disallow: /accounts/
+Disallow: /static/
+Disallow: /media/
 Disallow: /private/
+Disallow: /*?*
+
+Host: save-tube.top
+Sitemap: https://save-tube.top/sitemap.xml

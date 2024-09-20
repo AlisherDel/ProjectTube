@@ -4,6 +4,7 @@ from urllib.parse import urlparse, parse_qs
 from .models import ConvertedVideo
 from django.utils import timezone
 from django.conf import settings
+from django.utils.text import slugify
 import yt_dlp
 import os
 import subprocess
@@ -131,11 +132,18 @@ def download_video(request):
                     context = {"error": "Выбранный формат недоступен для этого видео."}
                     return render(request, "download_form.html", context)
 
+                # Обработка специальных символов в названии
+                safe_title = "save-tube"
+
                 if selected_format.get("vcodec") != "none":
                     # Видео формат (может содержать аудио или нет)
                     # Выбираем лучший аудиоформат
-                    best_audio_format = max(audio_formats, key=lambda x: x.get('abr', 0))
-                    best_audio_itag = best_audio_format['format_id']
+                    if audio_formats:
+                        best_audio_format = max(audio_formats, key=lambda x: x.get('abr', 0))
+                        best_audio_itag = best_audio_format['format_id']
+                    else:
+                        context = {"error": "Нет доступных аудиоформатов для этого видео."}
+                        return render(request, "download_form.html", context)
 
                     # Скачиваем видео и аудио одновременно
                     video_ydl_opts = {
@@ -160,33 +168,55 @@ def download_video(request):
                     # Функции для скачивания видео и аудио
                     def download_video_part():
                         nonlocal video_filename
-                        with yt_dlp.YoutubeDL(video_ydl_opts) as ydl_video:
-                            result = ydl_video.extract_info(url, download=True)
-                            video_filename = ydl_video.prepare_filename(result)
-                            print(f"Downloaded video filename: {video_filename}")
+                        try:
+                            with yt_dlp.YoutubeDL(video_ydl_opts) as ydl_video:
+                                result = ydl_video.extract_info(url, download=True)
+                                video_filename = ydl_video.prepare_filename(result)
+                                print(f"Downloaded video filename: {video_filename}")
+                        except Exception as e:
+                            print(f"Error downloading video: {e}")
+                            raise
 
                     def download_audio_part():
                         nonlocal audio_filename
-                        with yt_dlp.YoutubeDL(audio_ydl_opts) as ydl_audio:
-                            result = ydl_audio.extract_info(url, download=True)
-                            audio_filename = ydl_audio.prepare_filename(result)
-                            print(f"Downloaded audio filename: {audio_filename}")
+                        try:
+                            with yt_dlp.YoutubeDL(audio_ydl_opts) as ydl_audio:
+                                result = ydl_audio.extract_info(url, download=True)
+                                audio_filename = ydl_audio.prepare_filename(result)
+                                print(f"Downloaded audio filename: {audio_filename}")
+                        except Exception as e:
+                            print(f"Error downloading audio: {e}")
+                            raise
 
                     # Проверяем, есть ли аудио в выбранном видеоформате
                     if selected_format.get("acodec") == "none":
                         # Скачиваем видео и аудио в параллельных потоках
-                        video_thread = threading.Thread(target=download_video_part)
-                        audio_thread = threading.Thread(target=download_audio_part)
-                        video_thread.start()
-                        audio_thread.start()
-                        video_thread.join()
-                        audio_thread.join()
+                        try:
+                            video_thread = threading.Thread(target=download_video_part)
+                            audio_thread = threading.Thread(target=download_audio_part)
+                            video_thread.start()
+                            audio_thread.start()
+                            video_thread.join()
+                            audio_thread.join()
+                        except Exception as e:
+                            context = {"error": f"Ошибка при скачивании видео или аудио: {e}"}
+                            return render(request, "download_form.html", context)
+
+                        # Проверяем, что файлы скачаны и не пусты
+                        if not os.path.exists(video_filename) or os.path.getsize(video_filename) == 0:
+                            context = {"error": "Видео файл не был скачан или повреждён."}
+                            return render(request, "download_form.html", context)
+
+                        if not os.path.exists(audio_filename) or os.path.getsize(audio_filename) == 0:
+                            context = {"error": "Аудио файл не был скачан или повреждён."}
+                            return render(request, "download_form.html", context)
 
                         # Объединяем видео и аудио
-                        final_filename = os.path.join(settings.MEDIA_ROOT, "uploads", f"{title}_{itag}.mp4")
+                        final_filename = os.path.join(settings.MEDIA_ROOT, "uploads", f"{safe_title}_{itag}.mp4")
                         command = [
                             'ffmpeg',
                             '-y',
+                            '-v', 'error',
                             '-i', video_filename,
                             '-i', audio_filename,
                             '-c:v', 'copy',
@@ -194,7 +224,12 @@ def download_video(request):
                             '-strict', 'experimental',
                             final_filename
                         ]
-                        subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                        process = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                        if process.returncode != 0:
+                            ffmpeg_error = process.stderr.decode()
+                            print(f"FFmpeg error: {ffmpeg_error}")
+                            context = {"error": f"Ошибка при объединении видео и аудио: {ffmpeg_error}"}
+                            return render(request, "download_form.html", context)
 
                         # Удаляем исходные файлы
                         os.remove(video_filename)
@@ -202,7 +237,12 @@ def download_video(request):
                     else:
                         # Видео уже содержит аудио
                         # Скачиваем только видео
-                        download_video_part()
+                        try:
+                            download_video_part()
+                        except Exception as e:
+                            context = {"error": f"Ошибка при скачивании видео: {e}"}
+                            return render(request, "download_form.html", context)
+
                         final_filename = video_filename
 
                     # Отправляем файл пользователю
@@ -219,6 +259,8 @@ def download_video(request):
 
                 elif selected_format.get("acodec") != "none" and selected_format.get("vcodec") == "none":
                     # Аудио формат
+                    safe_title = slugify(title) or "audio"
+
                     audio_ydl_opts = {
                         "outtmpl": settings.MEDIA_ROOT + "/audio/%(id)s_%(format_id)s.%(ext)s",
                         "noplaylist": True,
@@ -226,21 +268,37 @@ def download_video(request):
                         "geo_bypass": True,
                         'format': itag,
                     }
-                    with yt_dlp.YoutubeDL(audio_ydl_opts) as ydl_audio:
-                        result = ydl_audio.extract_info(url, download=True)
-                        audio_filename = ydl_audio.prepare_filename(result)
-                        print(f"Downloaded audio filename: {audio_filename}")
+                    try:
+                        with yt_dlp.YoutubeDL(audio_ydl_opts) as ydl_audio:
+                            result = ydl_audio.extract_info(url, download=True)
+                            audio_filename = ydl_audio.prepare_filename(result)
+                            print(f"Downloaded audio filename: {audio_filename}")
+                    except Exception as e:
+                        context = {"error": f"Ошибка при скачивании аудио: {e}"}
+                        return render(request, "download_form.html", context)
+
+                    if not os.path.exists(audio_filename) or os.path.getsize(audio_filename) == 0:
+                        context = {"error": "Аудио файл не был скачан или повреждён."}
+                        return render(request, "download_form.html", context)
 
                     # Проверяем, нужно ли конвертировать в mp3
                     if selected_format['ext'] == 'm4a':
-                        mp3_filename = os.path.join(settings.MEDIA_ROOT, "audio", f"{title}_{itag}.mp3")
+                        mp3_filename = os.path.join(settings.MEDIA_ROOT, "audio", f"{safe_title}_{itag}.mp3")
                         command = [
                             'ffmpeg',
                             '-y',
+                            '-v', 'error',
                             '-i', audio_filename,
+                            '-c:a', 'libmp3lame',
                             mp3_filename
                         ]
-                        subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                        process = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                        if process.returncode != 0:
+                            ffmpeg_error = process.stderr.decode()
+                            print(f"FFmpeg error: {ffmpeg_error}")
+                            context = {"error": f"Ошибка при конвертации аудио в mp3: {ffmpeg_error}"}
+                            return render(request, "download_form.html", context)
+
                         os.remove(audio_filename)
                         audio_filename = mp3_filename
 
@@ -313,7 +371,7 @@ def download_video(request):
 
     except yt_dlp.utils.DownloadError as e:
         context = {
-            "error": "Произошла ошибка, которая препятствует доступу к видео. Пожалуйста, попробуйте позже или с другим видео."
+            "error": "К сожалению, произошла ошибка, и доступ к видео невозможен. Пожалуйста, проверьте правильность ссылки или попробуйте выбрать другое видео."
         }
         return render(request, "download_form.html", context)
     except Exception as e:
