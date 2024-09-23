@@ -2,9 +2,9 @@ from django.contrib.sitemaps import Sitemap
 from django.urls import reverse
 from .models import ConvertedVideo
 
-
 # Карта сайта страницы загрузки видео
 class StaticViewSitemap(Sitemap):
+    protocol = "https"
     changefreq = "weekly"
     priority = 0.5
 
@@ -14,9 +14,9 @@ class StaticViewSitemap(Sitemap):
     def location(self, item):
         return reverse(item)
 
-
 # Карта сайта страниц из базы данных
 class VideoSitemap(Sitemap):
+    protocol = "https"
     changefreq = "weekly"
     priority = 0.6
 
@@ -24,4 +24,8 @@ class VideoSitemap(Sitemap):
         return ConvertedVideo.objects.all()
 
     def location(self, obj):
-        return obj.full_url
+        # Если full_url хранит относительный путь
+        # return obj.full_url
+
+        # Если full_url хранит полный URL с http, заменяем на https
+        return obj.full_url.replace("http://", "https://")
