@@ -68,9 +68,15 @@ def download_video(request):
         return redirect(redirect_url)
 
     try:
+        # Создание директорий, если они не существуют
+        uploads_dir = os.path.join(settings.MEDIA_ROOT, "uploads")
+        audio_dir = os.path.join(settings.MEDIA_ROOT, "audio")
+        os.makedirs(uploads_dir, exist_ok=True)
+        os.makedirs(audio_dir, exist_ok=True)
+
         # Общие опции для yt_dlp (используются только для извлечения информации)
         ydl_opts_info = {
-            "outtmpl": settings.MEDIA_ROOT + "/%(id)s_%(format_id)s.%(ext)s",
+            "outtmpl": os.path.join(settings.MEDIA_ROOT, "%(id)s_%(format_id)s.%(ext)s"),
             "noplaylist": True,
             "quiet": True,
             "geo_bypass": True,
@@ -147,14 +153,14 @@ def download_video(request):
 
                     # Скачиваем видео и аудио одновременно
                     video_ydl_opts = {
-                        "outtmpl": settings.MEDIA_ROOT + "/uploads/%(id)s_%(format_id)s.%(ext)s",
+                        "outtmpl": os.path.join(uploads_dir, "%(id)s_%(format_id)s.%(ext)s"),
                         "noplaylist": True,
                         "quiet": True,
                         "geo_bypass": True,
                         'format': itag,
                     }
                     audio_ydl_opts = {
-                        "outtmpl": settings.MEDIA_ROOT + "/audio/%(id)s_%(format_id)s.%(ext)s",
+                        "outtmpl": os.path.join(audio_dir, "%(id)s_%(format_id)s.%(ext)s"),
                         "noplaylist": True,
                         "quiet": True,
                         "geo_bypass": True,
@@ -202,17 +208,21 @@ def download_video(request):
                             context = {"error": f"Ошибка при скачивании видео или аудио: {e}"}
                             return render(request, "download_form.html", context)
 
+                        # Логирование для отладки
+                        print(f"video_filename: {video_filename}")
+                        print(f"audio_filename: {audio_filename}")
+
                         # Проверяем, что файлы скачаны и не пусты
-                        if not os.path.exists(video_filename) or os.path.getsize(video_filename) == 0:
+                        if not video_filename or not os.path.exists(video_filename) or os.path.getsize(video_filename) == 0:
                             context = {"error": "Видео файл не был скачан или повреждён."}
                             return render(request, "download_form.html", context)
 
-                        if not os.path.exists(audio_filename) or os.path.getsize(audio_filename) == 0:
+                        if not audio_filename or not os.path.exists(audio_filename) or os.path.getsize(audio_filename) == 0:
                             context = {"error": "Аудио файл не был скачан или повреждён."}
                             return render(request, "download_form.html", context)
 
                         # Объединяем видео и аудио
-                        final_filename = os.path.join(settings.MEDIA_ROOT, "uploads", f"{safe_title}_{itag}.mp4")
+                        final_filename = os.path.join(uploads_dir, f"{safe_title}_{itag}.mp4")
                         command = [
                             'ffmpeg',
                             '-y',
@@ -243,10 +253,13 @@ def download_video(request):
                             context = {"error": f"Ошибка при скачивании видео: {e}"}
                             return render(request, "download_form.html", context)
 
-                        final_filename = video_filename
+                        final_filename = os.path.join(uploads_dir, f"{safe_title}_{itag}.mp4")
+                        # Переименовываем скачанный файл, если необходимо
+                        if video_filename and video_filename != final_filename:
+                            os.rename(video_filename, final_filename)
 
                     # Отправляем файл пользователю
-                    if os.path.exists(final_filename):
+                    if final_filename and os.path.exists(final_filename):
                         response = FileResponse(
                             open(final_filename, "rb"),
                             as_attachment=True,
@@ -259,10 +272,10 @@ def download_video(request):
 
                 elif selected_format.get("acodec") != "none" and selected_format.get("vcodec") == "none":
                     # Аудио формат
-                    safe_title = slugify(title) or "audio"
+                    safe_title = "save-tube-audio"
 
                     audio_ydl_opts = {
-                        "outtmpl": settings.MEDIA_ROOT + "/audio/%(id)s_%(format_id)s.%(ext)s",
+                        "outtmpl": os.path.join(audio_dir, "%(id)s_%(format_id)s.%(ext)s"),
                         "noplaylist": True,
                         "quiet": True,
                         "geo_bypass": True,
@@ -277,13 +290,13 @@ def download_video(request):
                         context = {"error": f"Ошибка при скачивании аудио: {e}"}
                         return render(request, "download_form.html", context)
 
-                    if not os.path.exists(audio_filename) or os.path.getsize(audio_filename) == 0:
+                    if not audio_filename or not os.path.exists(audio_filename) or os.path.getsize(audio_filename) == 0:
                         context = {"error": "Аудио файл не был скачан или повреждён."}
                         return render(request, "download_form.html", context)
 
                     # Проверяем, нужно ли конвертировать в mp3
                     if selected_format['ext'] == 'm4a':
-                        mp3_filename = os.path.join(settings.MEDIA_ROOT, "audio", f"{safe_title}_{itag}.mp3")
+                        mp3_filename = os.path.join(audio_dir, f"{safe_title}_{itag}.mp3")
                         command = [
                             'ffmpeg',
                             '-y',
@@ -303,7 +316,7 @@ def download_video(request):
                         audio_filename = mp3_filename
 
                     # Отправляем аудио пользователю
-                    if os.path.exists(audio_filename):
+                    if audio_filename and os.path.exists(audio_filename):
                         response = FileResponse(
                             open(audio_filename, "rb"),
                             as_attachment=True,
