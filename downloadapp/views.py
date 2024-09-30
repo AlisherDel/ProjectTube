@@ -9,6 +9,7 @@ import yt_dlp
 import os
 import subprocess
 import threading
+import uuid
 
 def get_client_ip(request):
     """Получение IP-адреса клиента из запроса"""
@@ -18,6 +19,20 @@ def get_client_ip(request):
     else:
         ip = request.META.get("REMOTE_ADDR")
     return ip
+
+def get_audio_codec(file_path):
+    """Определение аудио кодека файла с помощью ffprobe"""
+    command = [
+        'ffprobe',
+        '-v', 'error',
+        '-select_streams', 'a:0',
+        '-show_entries', 'stream=codec_name',
+        '-of', 'default=noprint_wrappers=1:nokey=1',
+        file_path
+    ]
+    result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    codec = result.stdout.decode().strip()
+    return codec
 
 def download_video(request):
     itag = request.GET.get("itag")
@@ -138,18 +153,24 @@ def download_video(request):
                     context = {"error": "Выбранный формат недоступен для этого видео."}
                     return render(request, "download_form.html", context)
 
-                # Обработка специальных символов в названии
-                safe_title = "save-tube"
+                # Генерируем уникальный идентификатор для имени файла
+                unique_id = uuid.uuid4().hex[:8]
+                safe_title = f"{slugify(title)}_{unique_id}" or "video"
 
                 if selected_format.get("vcodec") != "none":
                     # Видео формат (может содержать аудио или нет)
-                    # Выбираем лучший аудиоформат
-                    if audio_formats:
+                    # Выбираем лучший аудиоформат с кодеком AAC, если возможно
+                    aac_audio_formats = [f for f in audio_formats if 'aac' in f.get('acodec', '')]
+
+                    if aac_audio_formats:
+                        best_audio_format = max(aac_audio_formats, key=lambda x: x.get('abr', 0))
+                    elif audio_formats:
                         best_audio_format = max(audio_formats, key=lambda x: x.get('abr', 0))
-                        best_audio_itag = best_audio_format['format_id']
                     else:
                         context = {"error": "Нет доступных аудиоформатов для этого видео."}
                         return render(request, "download_form.html", context)
+
+                    best_audio_itag = best_audio_format['format_id']
 
                     # Скачиваем видео и аудио одновременно
                     video_ydl_opts = {
@@ -221,6 +242,16 @@ def download_video(request):
                             context = {"error": "Аудио файл не был скачан или повреждён."}
                             return render(request, "download_form.html", context)
 
+                        # Определяем кодек аудио файла
+                        audio_codec = get_audio_codec(audio_filename)
+                        print(f"Audio codec: {audio_codec}")
+
+                        # Проверяем, совместим ли аудио кодек с контейнером MP4
+                        if audio_codec in ['aac', 'mp3']:
+                            audio_codec_option = 'copy'
+                        else:
+                            audio_codec_option = 'aac'
+
                         # Объединяем видео и аудио
                         final_filename = os.path.join(uploads_dir, f"{safe_title}_{itag}.mp4")
                         command = [
@@ -229,9 +260,10 @@ def download_video(request):
                             '-v', 'error',
                             '-i', video_filename,
                             '-i', audio_filename,
+                            '-map', '0:v:0',
+                            '-map', '1:a:0',
                             '-c:v', 'copy',
-                            '-c:a', 'aac',
-                            '-strict', 'experimental',
+                            '-c:a', audio_codec_option,
                             final_filename
                         ]
                         process = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -246,7 +278,6 @@ def download_video(request):
                         os.remove(audio_filename)
                     else:
                         # Видео уже содержит аудио
-                        # Скачиваем только видео
                         try:
                             download_video_part()
                         except Exception as e:
@@ -265,6 +296,8 @@ def download_video(request):
                             as_attachment=True,
                             filename=os.path.basename(final_filename),
                         )
+                        # Удаляем файл после отправки
+                        threading.Thread(target=lambda: os.remove(final_filename)).start()
                         return response
                     else:
                         context = {"error": "Не удалось обработать видео."}
@@ -272,7 +305,7 @@ def download_video(request):
 
                 elif selected_format.get("acodec") != "none" and selected_format.get("vcodec") == "none":
                     # Аудио формат
-                    safe_title = "save-tube-audio"
+                    safe_title = f"{slugify(title)}_{unique_id}" or "audio"
 
                     audio_ydl_opts = {
                         "outtmpl": os.path.join(audio_dir, "%(id)s_%(format_id)s.%(ext)s"),
@@ -314,6 +347,12 @@ def download_video(request):
 
                         os.remove(audio_filename)
                         audio_filename = mp3_filename
+                    else:
+                        # Для других форматов (например, webm), переименовываем файл с использованием safe_title
+                        new_audio_filename = os.path.join(audio_dir, f"{safe_title}_{itag}.{selected_format['ext']}")
+                        if audio_filename and audio_filename != new_audio_filename:
+                            os.rename(audio_filename, new_audio_filename)
+                            audio_filename = new_audio_filename
 
                     # Отправляем аудио пользователю
                     if audio_filename and os.path.exists(audio_filename):
@@ -322,6 +361,8 @@ def download_video(request):
                             as_attachment=True,
                             filename=os.path.basename(audio_filename),
                         )
+                        # Удаляем файл после отправки
+                        threading.Thread(target=lambda: os.remove(audio_filename)).start()
                         return response
                     else:
                         context = {"error": "Не удалось скачать аудио."}
@@ -331,7 +372,7 @@ def download_video(request):
                     return render(request, "download_form.html", context)
             else:
                 # Если itag не указан, отображаем список доступных форматов
-                # Удаление дубликатов аудиоформатов
+                # Удаление дублирующихся аудиоформатов
                 unique_audio_formats = []
                 seen_audio_formats = set()
                 for af in audio_formats:
