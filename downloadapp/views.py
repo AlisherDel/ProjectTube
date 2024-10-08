@@ -114,6 +114,7 @@ def download_video(request):
                 and f.get("ext") in ["mp4", "webm"]
                 and f.get("filesize") is not None
                 and f.get("filesize") > 0
+                and not (f.get("ext") == "webm" and f.get("height", 0) > 1080)
             ]
 
             # Фильтрация аудиоформатов
