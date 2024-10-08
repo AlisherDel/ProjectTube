@@ -10,6 +10,7 @@ import os
 import subprocess
 import threading
 import uuid
+import time
 
 def get_client_ip(request):
     """Получение IP-адреса клиента из запроса"""
@@ -33,6 +34,12 @@ def get_audio_codec(file_path):
     result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     codec = result.stdout.decode().strip()
     return codec
+
+def delayed_remove(filename, delay=60):
+    """Удаление файла с задержкой"""
+    time.sleep(delay)
+    if os.path.exists(filename):
+        os.remove(filename)
 
 def download_video(request):
     itag = request.GET.get("itag")
@@ -173,16 +180,18 @@ def download_video(request):
 
                     best_audio_itag = best_audio_format['format_id']
 
-                    # Скачиваем видео и аудио одновременно
+                    # Опции для скачивания видео
                     video_ydl_opts = {
-                        "outtmpl": os.path.join(uploads_dir, "%(id)s_%(format_id)s.%(ext)s"),
+                        "outtmpl": os.path.join(uploads_dir, f"{unique_id}_%(id)s_%(format_id)s.%(ext)s"),
                         "noplaylist": True,
                         "quiet": True,
                         "geo_bypass": True,
                         'format': itag,
                     }
+
+                    # Опции для скачивания аудио
                     audio_ydl_opts = {
-                        "outtmpl": os.path.join(audio_dir, "%(id)s_%(format_id)s.%(ext)s"),
+                        "outtmpl": os.path.join(audio_dir, f"{unique_id}_%(id)s_%(format_id)s.%(ext)s"),
                         "noplaylist": True,
                         "quiet": True,
                         "geo_bypass": True,
@@ -199,7 +208,8 @@ def download_video(request):
                         try:
                             with yt_dlp.YoutubeDL(video_ydl_opts) as ydl_video:
                                 result = ydl_video.extract_info(url, download=True)
-                                video_filename = ydl_video.prepare_filename(result)
+                                ext = result.get('ext', 'mp4')
+                                video_filename = os.path.join(uploads_dir, f"{unique_id}_{result['id']}_{result['format_id']}.{ext}")
                                 print(f"Downloaded video filename: {video_filename}")
                         except Exception as e:
                             print(f"Error downloading video: {e}")
@@ -210,7 +220,8 @@ def download_video(request):
                         try:
                             with yt_dlp.YoutubeDL(audio_ydl_opts) as ydl_audio:
                                 result = ydl_audio.extract_info(url, download=True)
-                                audio_filename = ydl_audio.prepare_filename(result)
+                                ext = result.get('ext', 'm4a')
+                                audio_filename = os.path.join(audio_dir, f"{unique_id}_{result['id']}_{result['format_id']}.{ext}")
                                 print(f"Downloaded audio filename: {audio_filename}")
                         except Exception as e:
                             print(f"Error downloading audio: {e}")
@@ -274,9 +285,9 @@ def download_video(request):
                             context = {"error": f"Ошибка при объединении видео и аудио: {ffmpeg_error}"}
                             return render(request, "download_form.html", context)
 
-                        # Удаляем исходные файлы
-                        os.remove(video_filename)
-                        os.remove(audio_filename)
+                        # Удаляем исходные файлы с задержкой
+                        threading.Thread(target=delayed_remove, args=(video_filename,)).start()
+                        threading.Thread(target=delayed_remove, args=(audio_filename,)).start()
                     else:
                         # Видео уже содержит аудио
                         try:
@@ -290,6 +301,9 @@ def download_video(request):
                         if video_filename and video_filename != final_filename:
                             os.rename(video_filename, final_filename)
 
+                        # Удаляем исходный файл с задержкой
+                        threading.Thread(target=delayed_remove, args=(video_filename,)).start()
+
                     # Отправляем файл пользователю
                     if final_filename and os.path.exists(final_filename):
                         response = FileResponse(
@@ -297,8 +311,8 @@ def download_video(request):
                             as_attachment=True,
                             filename=os.path.basename(final_filename),
                         )
-                        # Удаляем файл после отправки
-                        threading.Thread(target=lambda: os.remove(final_filename)).start()
+                        # Удаляем файл после отправки с задержкой
+                        threading.Thread(target=delayed_remove, args=(final_filename,)).start()
                         return response
                     else:
                         context = {"error": "Не удалось обработать видео."}
@@ -306,10 +320,11 @@ def download_video(request):
 
                 elif selected_format.get("acodec") != "none" and selected_format.get("vcodec") == "none":
                     # Аудио формат
+                    unique_id = uuid.uuid4().hex[:8]
                     safe_title = f"{slugify(title)}_{unique_id}" or "audio"
 
                     audio_ydl_opts = {
-                        "outtmpl": os.path.join(audio_dir, "%(id)s_%(format_id)s.%(ext)s"),
+                        "outtmpl": os.path.join(audio_dir, f"{unique_id}_%(id)s_%(format_id)s.%(ext)s"),
                         "noplaylist": True,
                         "quiet": True,
                         "geo_bypass": True,
@@ -318,7 +333,8 @@ def download_video(request):
                     try:
                         with yt_dlp.YoutubeDL(audio_ydl_opts) as ydl_audio:
                             result = ydl_audio.extract_info(url, download=True)
-                            audio_filename = ydl_audio.prepare_filename(result)
+                            ext = result.get('ext', 'm4a')
+                            audio_filename = os.path.join(audio_dir, f"{unique_id}_{result['id']}_{result['format_id']}.{ext}")
                             print(f"Downloaded audio filename: {audio_filename}")
                     except Exception as e:
                         context = {"error": f"Ошибка при скачивании аудио: {e}"}
@@ -362,8 +378,8 @@ def download_video(request):
                             as_attachment=True,
                             filename=os.path.basename(audio_filename),
                         )
-                        # Удаляем файл после отправки
-                        threading.Thread(target=lambda: os.remove(audio_filename)).start()
+                        # Удаляем файл после отправки с задержкой
+                        threading.Thread(target=delayed_remove, args=(audio_filename,)).start()
                         return response
                     else:
                         context = {"error": "Не удалось скачать аудио."}
