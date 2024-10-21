@@ -254,16 +254,6 @@ def download_video(request):
                             context = {"error": "Аудио файл не был скачан или повреждён."}
                             return render(request, "download_form.html", context)
 
-                        # Определяем кодек аудио файла
-                        audio_codec = get_audio_codec(audio_filename)
-                        print(f"Audio codec: {audio_codec}")
-
-                        # Проверяем, совместим ли аудио кодек с контейнером MP4
-                        if audio_codec in ['aac', 'mp3']:
-                            audio_codec_option = 'copy'
-                        else:
-                            audio_codec_option = 'aac'
-
                         # Объединяем видео и аудио
                         final_filename = os.path.join(uploads_dir, f"{safe_title}_{itag}.mp4")
                         command = [
@@ -275,7 +265,8 @@ def download_video(request):
                             '-map', '0:v:0',
                             '-map', '1:a:0',
                             '-c:v', 'copy',
-                            '-c:a', audio_codec_option,
+                            '-c:a', 'aac',  # Аудио кодек
+                            '-threads', '4',  # Использование 4 потока
                             final_filename
                         ]
                         process = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
