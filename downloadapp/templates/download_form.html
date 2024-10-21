@@ -8,6 +8,10 @@
     <meta name="description" content="Save-Tube {{ title }} - Скачивайте YouTube-видео быстро и бесплатно на save-tube.top! Поддержка форматов MP4, HD, 4K, конвертация в MP3. Без регистрации и рекламы, подходит для любых устройств — Android, iPhone, ПК. Надежный и безопасный способ загрузки видео.">
     <link rel="canonical" href="{{ request.build_absolute_uri }}" />
     <link rel="icon" type="image/svg+xml" href="{% static 'images/favicon.svg' %}">
+
+    <meta http-equiv="X-Content-Type-Options" content="nosniff">
+    <meta http-equiv="X-Frame-Options" content="SAMEORIGIN">
+
     <meta property="og:title" content="{% if title %}Save-Tube - {{ title }}{% else %}Скачать видео с YouTube бесплатно в HD, 4K и MP3 | save-tube.top{% endif %}">
     <meta property="og:type" content="website">
     <meta property="og:url" content="https://save-tube.top">
